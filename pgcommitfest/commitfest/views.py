@@ -45,6 +45,7 @@ from .models import (
     Patch,
     PatchHistory,
     PatchOnCommitFest,
+    PatchStatus,
     Tag,
     UserInputError,
 )
@@ -682,18 +683,14 @@ def commitfest(request, cfid):
     if patch_list.redirect:
         return patch_list.redirect
 
-    # Generate patch status summary.
-    # Exclude "Moved to other CF" status from draft commitfests
-    status_filter = "AND poc.status != %(status_moved)s" if cf.draft else ""
-    curs.execute(
-        f"SELECT ps.status, ps.statusstring, count(*) FROM commitfest_patchoncommitfest poc INNER JOIN commitfest_patchstatus ps ON ps.status=poc.status WHERE commitfest_id=%(id)s {status_filter} GROUP BY ps.status ORDER BY ps.sortkey",
-        {
-            "id": cf.id,
-            "status_moved": PatchOnCommitFest.STATUS_MOVED,
-        },
-    )
-    statussummary = curs.fetchall()
-    statussummary.append([-1, "Total", sum((r[2] for r in statussummary))])
+    # Generate patch status summary from the patches matching the active filters.
+    status_counts = collections.Counter(p["status"] for p in patch_list.patches)
+    statussummary = [
+        [ps.status, ps.statusstring, status_counts[ps.status]]
+        for ps in PatchStatus.objects.order_by("sortkey")
+        if status_counts[ps.status] > 0
+    ]
+    statussummary.append([-1, "Total", sum(r[2] for r in statussummary)])
 
     # Generates a fairly expensive query, which we shouldn't do unless
     # the user is logged in. XXX: Figure out how to avoid doing that..
